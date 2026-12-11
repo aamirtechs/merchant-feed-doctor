@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merchant Feed Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.checks{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}
+.checks label{margin:0;font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Merchant Feed Doctor</h1><p>Audit a Google Merchant Center product feed (TSV or CSV) offline, before upload, and catch the problems that cause disapprovals.</p></div></header>
+<main><div class="card">
+<label for="file">Input feed file</label>
+<input type="file" id="file" accept=".tsv,.csv,.txt,text/tab-separated-values,text/csv">
+<label for="input">Or paste the feed file</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a Merchant Center feed TSV or CSV here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-format">Output <span class="hint">(--format)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option><option value="csv">CSV</option></select></div>
+<div><label for="opt-delimiter">Delimiter <span class="hint">(--delimiter)</span></label><select id="opt-delimiter"><option value="auto">Auto</option><option value="tab">Tab</option><option value="comma">Comma</option><option value="semicolon">Semicolon</option></select></div>
+<div><label for="opt-today">Today <span class="hint">(--today)</span></label><input type="text" id="opt-today" value="2026-12-11" placeholder="2026-12-11"></div>
+<div><label for="opt-max">Max examples <span class="hint">(--max-examples)</span></label><input type="number" id="opt-max" step="1" value="3"></div>
+</div>
+<div class="checks">
+<label><input type="checkbox" id="opt-apparel" checked> Apparel check</label>
+<label><input type="checkbox" id="opt-shipping" checked> Shipping check</label>
+<label><input type="checkbox" id="opt-verbose"> Verbose</label>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/merchant-feed-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of merchant_feed_doctor.py. No DOM access in this block.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+var PY_SPACE_RE = new RegExp("[" + PY_WS_CLASS + "]");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function cpLen(s) { return Array.from(String(s)).length; }
+function padRightCp(s, w) { s = String(s); var n = cpLen(s); while (n < w) { s += " "; n++; } return s; }
+function padLeftCp(s, w) { s = String(s); var n = cpLen(s); while (n < w) { s = " " + s; n++; } return s; }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  return aa.length === bb.length ? 0 : (aa.length < bb.length ? -1 : 1);
+}
+var NON_PRINTABLE_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}]/u;
+function hexPad(cp, w) { var h = cp.toString(16); while (h.length < w) h = "0" + h; return h; }
+function pyRepr(s) {
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (cp === 0x20 || !NON_PRINTABLE_RE.test(ch)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+// CSV parsing with CPython csv module semantics for a given delimiter.
+function parseCsvRows(text, delim) {
+  var rows = [], row = [], field = "";
+  var state = 0, skipLF = false, touched = false;
+  function endField() { row.push(field); field = ""; }
+  function endRow() {
+    if (!touched && row.length === 0 && field === "") rows.push([]);
+    else { endField(); rows.push(row); }
+    row = []; touched = false;
+  }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (skipLF) { skipLF = false; if (ch === "\n") continue; }
+    if (state === 2) {
+      if (ch === '"') state = 3; else field += ch;
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { field += '"'; state = 2; continue; }
+      state = 1;
+    }
+    if (ch === delim) { endField(); state = 0; touched = true; continue; }
+    if (ch === "\r" || ch === "\n") {
+      endRow(); state = 0;
+      if (ch === "\r") skipLF = true;
+      continue;
+    }
+    if (state === 0 && ch === '"') { state = 2; touched = true; continue; }
+    field += ch; state = 1; touched = true;
+  }
+  if (state !== 0 || row.length > 0 || field !== "") endRow();
+  return rows;
+}
+// Exact decimal rounding of a double, half even, like Python round and
+// percent formatting. Returns a decimal string with exactly digits places.
+function roundFixedStr(x, digits) {
+  if (!isFinite(x)) return x > 0 ? "inf" : "-inf";
+  var buf = new DataView(new ArrayBuffer(8));
+  buf.setFloat64(0, x);
+  var bits = buf.getBigUint64(0);
+  var sign = (bits >> 63n) !== 0n;
+  var expBits = Number((bits >> 52n) & 0x7ffn);
+  var frac = bits & ((1n << 52n) - 1n);
+  var mant, e2;
+  if (expBits === 0) { mant = frac; e2 = -1074; }
+  else { mant = frac | (1n << 52n); e2 = expBits - 1075; }
+  var num = mant * (10n ** BigInt(digits));
+  var scaled;
+  if (e2 >= 0) scaled = num << BigInt(e2);
+  else {
+    var shift = BigInt(-e2);
+    var q = num >> shift;
+    var r = num - (q << shift);
+    var half = 1n << (shift - 1n);
+    if (r > half || (r === half && (q & 1n) === 1n)) q += 1n;
+    scaled = q;
+  }
+  var s = scaled.toString();
+  if (digits > 0) {
+    while (s.length <= digits) s = "0" + s;
+    s = s.slice(0, s.length - digits) + "." + s.slice(s.length - digits);
+  }
+  return (sign && scaled !== 0n ? "-" : (sign ? "-" : "")) + s;
+}
+function pyRound(x, digits) { return Number(roundFixedStr(x, digits)); }
+function pyFloatRaw(x) {
+  // Python repr of a float, wrapped for pyJson.
+  if (Number.isNaN(x)) return { __raw: "NaN" };
+  if (!isFinite(x)) return { __raw: x > 0 ? "Infinity" : "-Infinity" };
+  var s = String(x);
+  if (s.indexOf("e") >= 0 || s.indexOf("E") >= 0) {
+    var parts = s.split(/[eE]/);
+    var mant = parts[0], exp = parseInt(parts[1], 10);
+    if (mant.indexOf(".") < 0) mant += ".0";
+    var es = String(Math.abs(exp));
+    if (es.length < 2) es = "0" + es;
+    s = mant + "e" + (exp < 0 ? "-" : "+") + es;
+  } else if (s.indexOf(".") < 0) s += ".0";
+  return { __raw: s };
+}
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null || value === undefined) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "bigint") return value.toString();
+  if (value && value.__raw !== undefined) return value.__raw;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(value[k], ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+// Dates. A date is {y, mo, d}; comparisons use a day ordinal.
+function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function validDate(y, mo, d) {
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1) return false;
+  var dim = MONTH_DAYS[mo - 1] + (mo === 2 && isLeap(y) ? 1 : 0);
+  return d <= dim;
+}
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = (m + 9) % 12;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function civilFromDays(z) {
+  z += 719468;
+  var era = Math.floor(z / 146097);
+  var doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var mo = mp < 10 ? mp + 3 : mp - 9;
+  return { y: mo <= 2 ? y + 1 : y, mo: mo, d: d };
+}
+function isoWeeksInYear(y) {
+  var jan1 = daysFromCivil(y, 1, 1);
+  var dow = (((jan1 + 3) % 7) + 7) % 7;
+  return (dow === 3 || (dow === 2 && isLeap(y))) ? 53 : 52;
+}
+function weekDate(y, wk, wd) {
+  if (y < 1 || y > 9999 || wk < 1 || wk > isoWeeksInYear(y) || wd < 1 || wd > 7) return null;
+  var jan4 = daysFromCivil(y, 1, 4);
+  var dow = (((jan4 + 3) % 7) + 7) % 7;
+  var c = civilFromDays(jan4 - dow + (wk - 1) * 7 + (wd - 1));
+  return validDate(c.y, c.mo, c.d) ? c : null;
+}
+function parseIsoDatePart(s) {
+  var m;
+  if ((m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s))) {
+    var y = +m[1], mo = +m[2], d = +m[3];
+    return validDate(y, mo, d) ? { date: { y: y, mo: mo, d: d }, rest: s.slice(10) } : null;
+  }
+  if ((m = /^(\d{4})-W(\d{2})(?:-(\d))?/.exec(s))) {
+    var wd = weekDate(+m[1], +m[2], m[3] === undefined ? 1 : +m[3]);
+    return wd ? { date: wd, rest: s.slice(m[0].length) } : null;
+  }
+  if ((m = /^(\d{4})W(\d{2})(\d)?/.exec(s))) {
+    var wd2 = weekDate(+m[1], +m[2], m[3] === undefined ? 1 : +m[3]);
+    return wd2 ? { date: wd2, rest: s.slice(m[0].length) } : null;
+  }
+  if ((m = /^(\d{4})(\d{2})(\d{2})/.exec(s))) {
+    var y2 = +m[1], mo2 = +m[2], d2 = +m[3];
+    return validDate(y2, mo2, d2) ? { date: { y: y2, mo: mo2, d: d2 }, rest: s.slice(8) } : null;
+  }
+  return null;
+}
+function parseIsoOffset(off) {
+  if (off === "") return true;
+  var m = /^([+-])(\d{2})(?::?(\d{2}))?(?::?(\d{2})(?:\.(\d+))?)?$/.exec(off);
+  if (!m) return false;
+  var oh = +m[2], omi = m[3] === undefined ? 0 : +m[3], osec = m[4] === undefined ? 0 : +m[4];
+  if (oh > 23 || omi > 59 || osec > 59) return false;
+  if (oh === 23 && (omi > 59 || osec > 59)) return false;
+  return true;
+}
+function parseIsoTimePart(t) {
+  var m = /^(\d{2})(?::(\d{2}))?(?::(\d{2}))?(?:\.(\d+))?(.*)$/.exec(t);
+  if (!m) return false;
+  var h = +m[1];
+  var mi = m[2] === undefined ? null : +m[2];
+  var sec = m[3] === undefined ? null : +m[3];
+  var rest = m[5];
+  if (mi === null && sec === null && m[4] === undefined && rest !== "" &&
+      !/^[+-]/.test(rest)) {
+    var bm = /^(\d{2})(\d{2})?(\d{2})?(?:\.(\d+))?(.*)$/.exec(t);
+    if (!bm) return false;
+    h = +bm[1];
+    mi = bm[2] === undefined ? 0 : +bm[2];
+    sec = bm[3] === undefined ? 0 : +bm[3];
+    rest = bm[5];
+  }
+  if (mi === null) mi = 0;
+  if (sec === null) sec = 0;
+  if (h > 23 || mi > 59 || sec > 59) return false;
+  return parseIsoOffset(rest);
+}
+function parseDateValue(value) {
+  var text = pyStrip(String(value));
+  if (!text) return null;
+  var part = parseIsoDatePart(text);
+  if (part && part.rest === "") return part.date;
+  var cand = text.split("Z").join("+00:00");
+  part = parseIsoDatePart(cand);
+  if (!part || part.rest === "") return null;
+  var rest = part.rest;
+  // datetime.fromisoformat: one separator character, then the time.
+  if (cpLen(rest) < 2) return null;
+  var timeText = Array.from(rest).slice(1).join("");
+  return parseIsoTimePart(timeText) ? part.date : null;
+}
+function dateIso(dt) {
+  function p(n, w) { var s = String(n); while (s.length < w) s = "0" + s; return s; }
+  return p(dt.y, 4) + "-" + p(dt.mo, 2) + "-" + p(dt.d, 2);
+}
+function dateOrd(dt) { return daysFromCivil(dt.y, dt.mo, dt.d); }
+
+var VERSION = "1.0.0";
+var REQUIRED_COLUMNS = ["id", "title", "description", "link", "image_link", "availability", "price"];
+var OPTIONAL_COLUMNS = [
+  "brand", "gtin", "mpn", "identifier_exists", "condition",
+  "sale_price", "sale_price_effective_date",
+  "google_product_category", "product_type", "item_group_id",
+  "color", "size", "gender", "age_group", "material", "pattern",
+  "additional_image_link", "shipping", "shipping_weight", "tax",
+  "custom_label_0", "custom_label_1", "custom_label_2",
+  "custom_label_3", "custom_label_4", "availability_date",
+  "expiration_date", "adult", "multipack", "is_bundle",
+  "unit_pricing_measure", "unit_pricing_base_measure"
+];
+var RECOGNISED_COLUMNS = REQUIRED_COLUMNS.concat(OPTIONAL_COLUMNS);
+var AVAILABILITY_VALUES = { in_stock: 1, out_of_stock: 1, preorder: 1, backorder: 1 };
+var SPACED_AVAILABILITY = {
+  "in stock": "in_stock", "out of stock": "out_of_stock",
+  "pre order": "preorder", "pre-order": "preorder",
+  "back order": "backorder", "back-order": "backorder"
+};
+var CONDITION_VALUES = { new: 1, refurbished: 1, used: 1 };
+var IDENTIFIER_VALUES = { yes: 1, no: 1 };
+var IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"];
+var PY_WORD = "[\\p{L}\\p{M}\\p{N}\\p{Pc}_]";
+var PROMO_RE = new RegExp("free shipping|(?<!" + PY_WORD + ")sale(?!" + PY_WORD + ")|best price|buy now|\\p{Nd}+[" + PY_WS_CLASS + "]*%[" + PY_WS_CLASS + "]*off|%[" + PY_WS_CLASS + "]*off|(?<!" + PY_WORD + ")discount(?!" + PY_WORD + ")|lowest price|limited time|order now|(?<!" + PY_WORD + ")clearance(?!" + PY_WORD + ")|cheap(est)?(?!" + PY_WORD + ")", "iu");
+var HTML_RE = /<\/?[a-zA-Z][^>]*>/;
+var SCIENTIFIC_RE = /^\d+(\.\d+)?[eE][+-]?\d+$/;
+var PRICE_RE = /^(\d+(?:\.\d{1,2})?)\s+([A-Za-z]{3})$/;
+var BARE_NUMBER_RE = /^\d+(?:\.\d+)?$/;
+var COMMA_DECIMAL_RE = /^\d+,\d{1,2}(\s+[A-Za-z]{3})?$/;
+var CHECK_INFO = {
+  missing_required_value: ["error", "a required attribute is blank"],
+  duplicate_id: ["error", "the same id appears on more than one row"],
+  id_too_long: ["error", "id is over 50 characters"],
+  title_too_long: ["error", "title is over 150 characters"],
+  description_too_long: ["error", "description is over 5,000 characters"],
+  invalid_availability: ["error", "availability is not an accepted value"],
+  invalid_price_format: ["error", "price is not a number plus a currency code"],
+  invalid_sale_price: ["error", "sale_price is malformed or not below price"],
+  invalid_link: ["error", "link or image_link is not a clean http(s) URL"],
+  invalid_gtin_length: ["error", "gtin digit count is not 8, 12, 13 or 14"],
+  invalid_gtin_format: ["error", "gtin contains characters that are not digits"],
+  invalid_gtin_check_digit: ["error", "gtin check digit does not validate"],
+  scientific_notation_gtin: ["error", "gtin was corrupted into scientific notation"],
+  duplicate_gtin: ["error", "the same gtin sits on rows with different ids"],
+  missing_brand: ["error", "a new product has no brand"],
+  no_identifier: ["error", "no gtin, no mpn and identifier_exists is not no"],
+  invalid_condition: ["error", "condition is not new, refurbished or used"],
+  invalid_identifier_exists: ["error", "identifier_exists is not yes or no"],
+  preorder_without_date: ["error", "preorder has no usable availability_date"],
+  sale_window_invalid: ["error", "sale_price_effective_date is not a live ISO range"],
+  variant_without_group: ["error", "item_group_id appears on exactly one row"],
+  duplicate_variant: ["error", "variants in one group share color and size"],
+  missing_google_product_category: ["warning", "google_product_category is blank"],
+  missing_product_type: ["warning", "product_type is blank"],
+  title_all_caps: ["warning", "title is mostly uppercase"],
+  title_promotional: ["warning", "title contains promotional phrases"],
+  description_html: ["warning", "description contains HTML tags"],
+  description_short: ["warning", "description is under 50 characters"],
+  no_additional_images: ["warning", "additional_image_link is blank"],
+  image_url_suspicious: ["warning", "image_link has no image file extension"],
+  apparel_missing_attributes: ["warning", "apparel row misses gender, age_group, color or size"],
+  missing_shipping: ["warning", "shipping is blank"],
+  brand_too_long: ["warning", "brand is over 70 characters"],
+  mpn_too_long: ["warning", "mpn is over 70 characters"],
+  custom_label_gap: ["warning", "a custom_label is set while the previous one is blank"],
+  expired_offer: ["warning", "expiration_date is in the past"],
+  invalid_expiration_date: ["warning", "expiration_date cannot be parsed"],
+  preorder_date_past: ["warning", "preorder availability_date is in the past"],
+  price_currency_mix: ["warning", "more than one currency code in the file"],
+  unknown_columns: ["info", "columns Google does not recognise"],
+  blank_rows: ["info", "blank rows were skipped"],
+  id_trailing_whitespace: ["info", "ids carry leading or trailing whitespace"],
+  availability_case: ["info", "availability case differs from the lowercase form"],
+  duplicate_columns: ["info", "a column name appears more than once"]
+};
+var SEVERITY_ORDER = { error: 0, warning: 1, info: 2 };
+// Unicode decimal digit blocks: [first code point, value of first].
+var ND_BLOCKS = [[48, 0], [1632, 0], [1776, 0], [1984, 0], [2406, 0], [2534, 0], [2662, 0], [2790, 0], [2918, 0], [3046, 0], [3174, 0], [3302, 0], [3430, 0], [3558, 0], [3664, 0], [3792, 0], [3872, 0], [4160, 0], [4240, 0], [6112, 0], [6160, 0], [6470, 0], [6608, 0], [6784, 0], [6800, 0], [6992, 0], [7088, 0], [7232, 0], [7248, 0], [42528, 0], [43216, 0], [43264, 0], [43472, 0], [43504, 0], [43600, 0], [44016, 0], [65296, 0], [66720, 0], [68912, 0], [69734, 0], [69872, 0], [69942, 0], [70096, 0], [70384, 0], [70736, 0], [70864, 0], [71248, 0], [71360, 0], [71472, 0], [71904, 0], [72016, 0], [72784, 0], [73040, 0], [73120, 0], [73552, 0], [92768, 0], [92864, 0], [93008, 0], [120782, 0], [120792, 0], [120802, 0], [120812, 0], [120822, 0], [123200, 0], [123632, 0], [124144, 0], [125264, 0], [130032, 0]];
+function digitValue(ch) {
+  var cp = ch.codePointAt(0);
+  for (var i = 0; i < ND_BLOCKS.length; i++) {
+    if (cp >= ND_BLOCKS[i][0] && cp < ND_BLOCKS[i][0] + 10) return cp - ND_BLOCKS[i][0];
+  }
+  return null;
+}
+function pyIsDigitStr(s) {
+  // str.isdigit: decimal digits plus other digit-property characters.
+  if (!s) return false;
+  for (const ch of s) {
+    if (digitValue(ch) !== null) continue;
+    if (/[\p{Nd}\u00b2\u00b3\u00b9\u2070-\u2079\u2080-\u2089\u2460-\u2473\u2474-\u2487\u2488-\u249b\u24ea\u24eb-\u24f4\u24f5-\u24fe\u2776-\u277f\u2780-\u2789\u278a-\u2793\u3192-\u3195\u3220-\u3229\u3248-\u324f\u3251-\u325f\u32b1-\u32bf\u00bc-\u00be\u2150-\u215e\u2189]/u.test(ch)) continue;
+    return false;
+  }
+  return true;
+}
+function gtinCheckDigit(payload) {
+  var total = 0, chars = Array.from(payload).reverse();
+  for (var i = 0; i < chars.length; i++) {
+    var v = digitValue(chars[i]);
+    if (v === null) throw new Error("invalid literal for int() with base 10: " + pyRepr(chars[i]));
+    total += v * (i % 2 === 0 ? 3 : 1);
+  }
+  return String((10 - total % 10) % 10);
+}
+function normalizeDigitsWs(s) {
+  var out = "";
+  for (const ch of String(s)) {
+    var v = digitValue(ch);
+    if (v !== null) out += String(v);
+    else if (PY_SPACE_RE.test(ch)) out += " ";
+    else out += ch;
+  }
+  return out;
+}
+function parsePrice(value) {
+  var text = normalizeDigitsWs(pyStrip(value));
+  var match = PRICE_RE.exec(text);
+  if (match) {
+    var amountText = match[1];
+    var currency = match[2].toUpperCase();
+    var cents;
+    if (amountText.indexOf(".") >= 0) {
+      var parts = amountText.split(".");
+      cents = BigInt(parts[0]) * 100n + BigInt((parts[1] + "0").slice(0, 2));
+    } else cents = BigInt(amountText) * 100n;
+    if (cents <= 0n) return { amount: null, currency: currency, error: "amount is zero or negative" };
+    return { amount: { cents: cents, text: amountText }, currency: currency, error: null };
+  }
+  if (COMMA_DECIMAL_RE.test(text)) return { amount: null, currency: null, error: "comma decimal separator, use a dot, for example 15.00 EUR" };
+  if (/[$\u20ac\u00a3\u00a5\u20b9]/.test(text)) return { amount: null, currency: null, error: "currency symbol present, use an ISO 4217 code, for example 15.00 USD" };
+  if (BARE_NUMBER_RE.test(text)) return { amount: null, currency: null, error: "bare number with no currency code, for example 15.00 USD" };
+  if (/^-\d/.test(text)) return { amount: null, currency: null, error: "amount is zero or negative" };
+  return { amount: null, currency: null, error: "expected a number plus an ISO 4217 code, for example 15.00 USD" };
+}
+function normalizeHeader(name) {
+  var text = pyStrip(name).replace(/^\[+/, "").replace(/\]+$/, "");
+  // Python strip("[]") removes any of those chars at both ends, repeatedly.
+  text = pyStrip(String(name)).replace(/^[\[\]]+|[\[\]]+$/g, "");
+  text = pyStrip(text).toLowerCase();
+  return text.replace(new RegExp("[" + PY_WS_CLASS + "\\-]+", "g"), "_");
+}
+function urlParts(value) {
+  var m = /^([a-zA-Z][a-zA-Z0-9+.\-]*):/.exec(value);
+  var scheme = "", rest = value;
+  if (m) { scheme = m[1].toLowerCase(); rest = value.slice(m[0].length); }
+  var netloc = "";
+  if (rest.slice(0, 2) === "//") {
+    var after = rest.slice(2);
+    var end = after.search(/[/?#]/);
+    if (end < 0) { netloc = after; rest = ""; }
+    else { netloc = after.slice(0, end); rest = after.slice(end); }
+  }
+  var path = rest.split("#")[0].split("?")[0];
+  return { scheme: scheme, netloc: netloc, path: path };
+}
+function isCleanUrl(value) {
+  if (PY_SPACE_RE.test(value)) return false;
+  var p = urlParts(value);
+  return (p.scheme === "http" || p.scheme === "https") && p.netloc !== "";
+}
+function FeedError(message) { var e = new Error(message); e.isFeedError = true; return e; }
+
+function auditFeed(text, options) {
+  var fileName = options.fileName || "input.tsv";
+  var delimiterOpt = options.delimiter || "auto";
+  var today = options.todayDate;
+  var apparelCheck = options.apparelCheck !== false;
+  var shippingCheck = options.shippingCheck !== false;
+  var verbose = !!options.verbose;
+  var findings = [];
+  function add(code, row, productId, message, fix, affected, rows, examples) {
+    findings.push({
+      code: code, severity: CHECK_INFO[code][0],
+      row: row === undefined ? null : row,
+      rows: rows !== undefined ? rows : (row ? [row] : []),
+      id: productId || "", message: message, fix: fix,
+      affected_rows: affected === undefined ? 1 : affected,
+      examples: examples !== undefined ? examples : (productId ? [productId] : [])
+    });
+  }
+  var cleanText = text.replace(/^\uFEFF/, "");
+  if (pyStrip(cleanText) === "") throw FeedError("file is empty: no header row");
+  var headerLine = cleanText.split(/\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/)[0] || "";
+  var delimiterName, delimChar;
+  if (delimiterOpt === "auto") {
+    if (headerLine.indexOf("\t") >= 0) { delimiterName = "tab"; delimChar = "\t"; }
+    else { delimiterName = "comma"; delimChar = ","; }
+  } else {
+    delimiterName = delimiterOpt;
+    delimChar = { tab: "\t", comma: ",", semicolon: ";" }[delimiterOpt];
+  }
+  var rawRows = parseCsvRows(cleanText, delimChar);
+  rawRows.forEach(function (r) { r.forEach(function (f) {
+    if (cpLen(f) > 131072) throw new Error("field larger than field limit (131072)");
+  }); });
+  if (!rawRows.length) throw FeedError("file is empty: no header row");
+  var headerRaw = rawRows[0];
+  var headers = headerRaw.map(normalizeHeader);
+  var counts = new Map();
+  headers.forEach(function (h) { counts.set(h, (counts.get(h) || 0) + 1); });
+  var duplicateColumns = [];
+  counts.forEach(function (count, name) { if (count > 1 && name) duplicateColumns.push(name); });
+  var columnIndex = new Map();
+  headers.forEach(function (name, index) {
+    if (name && !columnIndex.has(name)) columnIndex.set(name, index);
+  });
+  var missing = REQUIRED_COLUMNS.filter(function (n) { return !columnIndex.has(n); });
+  if (missing.length) throw FeedError("missing required column(s): " + missing.join(", "));
+  var rows = [], blankRows = 0;
+  for (var r = 1; r < rawRows.length; r++) {
+    var raw = rawRows[r], offset = r + 1;
+    if (!raw.length || raw.every(function (c) { return pyStrip(c) === ""; })) { blankRows++; continue; }
+    var record = {}, rawRecord = {};
+    columnIndex.forEach(function (index, name) {
+      var cell = index < raw.length ? raw[index] : "";
+      rawRecord[name] = cell;
+      record[name] = pyStrip(cell);
+    });
+    rows.push({ row: offset, values: record, raw: rawRecord });
+  }
+  if (!rows.length) throw FeedError("file has a header row but no product rows");
+  var unknown = headers.filter(function (n) { return n && RECOGNISED_COLUMNS.indexOf(n) < 0; });
+
+  // Per-row checks.
+  var noAdditional = [], missingShipping = [], availabilityCase = [], idWhitespace = [];
+  var currencies = new Map();
+  rows.forEach(function (entry) {
+    var row = entry.row, v = entry.values, pid = v.id || "";
+    function rowAdd(code, message, fix) { add(code, row, pid, message, fix); }
+    if ((entry.raw.id || "") !== pid && pid) idWhitespace.push(entry);
+    REQUIRED_COLUMNS.forEach(function (name) {
+      if (!v[name]) rowAdd("missing_required_value", name + " is blank",
+        "Fill in " + name + "; Google requires it on every offer.");
+    });
+    if (cpLen(pid) > 50) rowAdd("id_too_long", "id is " + cpLen(pid) + " characters",
+      "Shorten id to 50 characters or fewer.");
+    var title = v.title || "";
+    if (cpLen(title) > 150) rowAdd("title_too_long", "title is " + cpLen(title) + " characters",
+      "Shorten title to 150 characters or fewer.");
+    var description = v.description || "";
+    if (cpLen(description) > 5000) rowAdd("description_too_long",
+      "description is " + cpLen(description) + " characters",
+      "Shorten description to 5,000 characters or fewer.");
+    var availabilityRaw = v.availability || "";
+    var availability = availabilityRaw.toLowerCase();
+    if (availabilityRaw) {
+      if (SPACED_AVAILABILITY[availability]) {
+        rowAdd("invalid_availability", "availability " + pyRepr(availabilityRaw) + " uses spaces",
+          "Use " + SPACED_AVAILABILITY[availability] + " with underscores.");
+        availability = SPACED_AVAILABILITY[availability];
+      } else if (!AVAILABILITY_VALUES[availability]) {
+        rowAdd("invalid_availability", "availability " + pyRepr(availabilityRaw) + " is not accepted",
+          "Use in_stock, out_of_stock, preorder or backorder.");
+      } else if (availabilityRaw !== availability) availabilityCase.push(entry);
+    }
+    var priceAmount = null, priceCurrency = null;
+    if (v.price) {
+      var pp = parsePrice(v.price);
+      if (pp.error) rowAdd("invalid_price_format", "price " + pyRepr(v.price) + ": " + pp.error,
+        "Write price as a number plus ISO 4217 code, for example 15.00 USD.");
+      else if (pp.currency) {
+        priceAmount = pp.amount; priceCurrency = pp.currency;
+        currencies.set(priceCurrency, (currencies.get(priceCurrency) || 0) + 1);
+        entry.priceAmount = priceAmount;
+        entry.priceCurrency = priceCurrency;
+      }
+    }
+    if (v.sale_price) {
+      var sp = parsePrice(v.sale_price);
+      if (sp.error) rowAdd("invalid_sale_price", "sale_price " + pyRepr(v.sale_price) + ": " + sp.error,
+        "Write sale_price as a number plus ISO 4217 code, for example 12.00 USD.");
+      else if (priceAmount !== null) {
+        if (sp.currency !== priceCurrency) rowAdd("invalid_sale_price",
+          "sale_price currency " + sp.currency + " differs from price currency " + priceCurrency,
+          "Use the same currency for price and sale_price.");
+        else if (sp.amount.cents >= priceAmount.cents) rowAdd("invalid_sale_price",
+          "sale_price " + v.sale_price + " is not below price " + v.price,
+          "Set sale_price below price, or drop sale_price.");
+      }
+    }
+    ["link", "image_link"].forEach(function (field) {
+      var value = v[field] || "";
+      if (value && !isCleanUrl(value)) rowAdd("invalid_link",
+        field + " " + pyRepr(value) + " is not a clean http(s) URL",
+        "Use a full http:// or https:// URL with no spaces.");
+    });
+    // GTIN
+    var gtin = v.gtin || "";
+    if (gtin) {
+      if (SCIENTIFIC_RE.test(normalizeDigitsWs(gtin))) {
+        rowAdd("scientific_notation_gtin", "gtin " + pyRepr(gtin) + " is in scientific notation",
+          "A spreadsheet rewrote this barcode and the lost digits are unrecoverable; re-export the gtin as text from the source system.");
+      } else {
+        var digits = gtin.replace(new RegExp("[" + PY_WS_CLASS + "\\-]", "g"), "");
+        if (!pyIsDigitStr(digits)) {
+          rowAdd("invalid_gtin_format", "gtin " + pyRepr(gtin) + " contains non-digit characters",
+            "A gtin is digits only (spaces and dashes are tolerated).");
+        } else if ([8, 12, 13, 14].indexOf(cpLen(digits)) < 0) {
+          rowAdd("invalid_gtin_length", "gtin " + pyRepr(gtin) + " has " + cpLen(digits) + " digits",
+            "Use a GTIN-8, GTIN-12 (UPC), GTIN-13 (EAN) or GTIN-14.");
+        } else {
+          var chars = Array.from(digits);
+          var expected = gtinCheckDigit(chars.slice(0, -1).join(""));
+          if (expected !== chars[chars.length - 1]) rowAdd("invalid_gtin_check_digit",
+            "gtin " + digits + " fails the check digit (expected " + expected + ")",
+            "Check the barcode against the packaging; one digit is wrong.");
+        }
+      }
+    }
+    var condition = (v.condition || "").toLowerCase();
+    if (v.condition && !CONDITION_VALUES[condition]) rowAdd("invalid_condition",
+      "condition " + pyRepr(v.condition) + " is not accepted", "Use new, refurbished or used.");
+    if ((condition === "" || condition === "new") && !v.brand) rowAdd("missing_brand",
+      "condition is " + (condition || "blank (treated as new)") + " but brand is blank",
+      "Add the brand, or set condition if the item is not new.");
+    if (cpLen(v.brand || "") > 70) rowAdd("brand_too_long",
+      "brand is " + cpLen(v.brand) + " characters", "Shorten brand to 70 characters or fewer.");
+    if (cpLen(v.mpn || "") > 70) rowAdd("mpn_too_long",
+      "mpn is " + cpLen(v.mpn) + " characters", "Shorten mpn to 70 characters or fewer.");
+    var identifier = (v.identifier_exists || "").toLowerCase();
+    if (v.identifier_exists && !IDENTIFIER_VALUES[identifier]) rowAdd("invalid_identifier_exists",
+      "identifier_exists " + pyRepr(v.identifier_exists) + " is not yes or no", "Use yes or no.");
+    if (!v.gtin && !v.mpn && identifier !== "no") rowAdd("no_identifier",
+      "gtin and mpn are both blank and identifier_exists is not no",
+      "Add a gtin or mpn, or set identifier_exists to no for a product with no identifier.");
+    if (availability === "preorder") {
+      var when = parseDateValue(v.availability_date || "");
+      if (when === null) rowAdd("preorder_without_date",
+        "preorder with blank or unparseable availability_date " + pyRepr(v.availability_date || ""),
+        "Add an ISO 8601 availability_date, for example 2027-01-15.");
+      else if (dateOrd(when) < dateOrd(today)) rowAdd("preorder_date_past",
+        "availability_date " + dateIso(when) + " is before " + dateIso(today),
+        "Move availability_date to the real release date, or switch availability to in_stock.");
+    }
+    if (v.sale_price_effective_date) {
+      var value = v.sale_price_effective_date;
+      var parts = value.split("/");
+      if (parts.length !== 2) {
+        rowAdd("sale_window_invalid",
+          "sale_price_effective_date " + pyRepr(value) + " is not a start/end range",
+          "Use an ISO 8601 range, for example 2026-12-01/2026-12-31.");
+      } else {
+        var start = parseDateValue(parts[0]), end = parseDateValue(parts[1]);
+        if (start === null || end === null) rowAdd("sale_window_invalid",
+          "sale_price_effective_date " + pyRepr(value) + " has an unparseable date",
+          "Use ISO 8601 dates, for example 2026-12-01/2026-12-31.");
+        else if (dateOrd(end) < dateOrd(start)) rowAdd("sale_window_invalid",
+          "sale window ends " + dateIso(end) + " before it starts " + dateIso(start),
+          "Put the earlier date first in the range.");
+        else if (dateOrd(end) < dateOrd(today)) rowAdd("sale_window_invalid",
+          "sale window ended " + dateIso(end) + ", before " + dateIso(today),
+          "Update the sale window or drop sale_price.");
+      }
+    }
+    if (!v.google_product_category) rowAdd("missing_google_product_category",
+      "google_product_category is blank",
+      "Add the closest Google product category for better matching.");
+    if (!v.product_type) rowAdd("missing_product_type", "product_type is blank",
+      "Add your own product_type path, for example Home > Kitchen > Mugs.");
+    var letters = Array.from(title).filter(function (c) { return /\p{L}/u.test(c); });
+    if (letters.length >= 10) {
+      var upper = letters.filter(function (c) { return /[\p{Lu}\p{Lt}]/u.test(c); }).length;
+      if (upper / letters.length > 0.80) {
+        var pctNum = 100 * upper, pctDen = letters.length;
+        var q = Math.floor(pctNum / pctDen), rem = pctNum - q * pctDen;
+        if (2 * rem > pctDen || (2 * rem === pctDen && q % 2 === 1)) q++;
+        rowAdd("title_all_caps", "title is " + q + "% uppercase",
+          "Use normal title case; all-caps titles lose visibility.");
+      }
+    }
+    var promo = PROMO_RE.exec(title);
+    if (promo) rowAdd("title_promotional",
+      "title contains promotional phrase " + pyRepr(promo[0]),
+      "Remove promotional text from the title; put offers in promotion attributes.");
+    if (description && HTML_RE.test(description)) rowAdd("description_html",
+      "description contains HTML tags",
+      "Strip HTML tags; Google wants plain text in description.");
+    if (description && cpLen(description) < 50) rowAdd("description_short",
+      "description is " + cpLen(description) + " characters",
+      "Write at least 50 characters describing the product.");
+    if (!v.additional_image_link) noAdditional.push(entry);
+    var image = v.image_link || "";
+    if (image && isCleanUrl(image)) {
+      var path = urlParts(image).path.toLowerCase();
+      if (!IMAGE_EXTENSIONS.some(function (ext) { return path.slice(-ext.length) === ext; })) {
+        rowAdd("image_url_suspicious",
+          "image_link path " + pyRepr(path) + " has no image extension",
+          "Point image_link at a jpg, png or webp file; extensionless URLs often fail image checks.");
+      }
+    }
+    if (apparelCheck) {
+      var categoryText = ((v.google_product_category || "") + " " + (v.product_type || "")).toLowerCase();
+      if (categoryText.indexOf("apparel") >= 0 || categoryText.indexOf("clothing") >= 0) {
+        var miss = ["gender", "age_group", "color", "size"].filter(function (n) { return !v[n]; });
+        if (miss.length) rowAdd("apparel_missing_attributes",
+          "apparel row misses " + miss.join(", "),
+          "Add gender, age_group, color and size for apparel.");
+      }
+    }
+    if (shippingCheck && !v.shipping) missingShipping.push(entry);
+    for (var ci = 1; ci < 5; ci++) {
+      if (v["custom_label_" + ci] && !v["custom_label_" + (ci - 1)]) {
+        rowAdd("custom_label_gap",
+          "custom_label_" + ci + " is set while custom_label_" + (ci - 1) + " is blank",
+          "Fill custom labels from custom_label_0 upward with no gaps.");
+      }
+    }
+    if (v.expiration_date) {
+      var exp = parseDateValue(v.expiration_date);
+      if (exp === null) rowAdd("invalid_expiration_date",
+        "expiration_date " + pyRepr(v.expiration_date) + " cannot be parsed",
+        "Use an ISO 8601 date, for example 2027-01-15.");
+      else if (dateOrd(exp) < dateOrd(today)) rowAdd("expired_offer",
+        "expiration_date " + dateIso(exp) + " is before " + dateIso(today),
+        "Extend expiration_date or remove the expired offer.");
+    }
+  });
+  function summarised(code, entries, message, fix) {
+    if (!entries.length) return;
+    if (verbose) {
+      entries.forEach(function (e) { add(code, e.row, e.values.id || "", message, fix); });
+    } else {
+      add(code, null, "", message + " on " + entries.length + " row(s)", fix,
+        entries.length, entries.map(function (e) { return e.row; }),
+        entries.slice(0, 3).map(function (e) { return e.values.id || ""; }));
+    }
+  }
+  summarised("no_additional_images", noAdditional,
+    "additional_image_link is blank",
+    "Add extra product images; more images lift click-through.");
+  summarised("missing_shipping", missingShipping, "shipping is blank",
+    "Add shipping, or pass --no-shipping-check if shipping is set in account settings.");
+  if (availabilityCase.length) {
+    add("availability_case", null, "",
+      availabilityCase.length + " row(s) use non-lowercase availability, accepted",
+      "Prefer the lowercase form, for example in_stock.",
+      availabilityCase.length, availabilityCase.map(function (e) { return e.row; }),
+      availabilityCase.slice(0, 3).map(function (e) { return e.values.id || ""; }));
+  }
+  if (idWhitespace.length) {
+    add("id_trailing_whitespace", null, "",
+      idWhitespace.length + " id(s) carry leading or trailing whitespace",
+      "Trim whitespace from ids; it creates phantom duplicates.",
+      idWhitespace.length, idWhitespace.map(function (e) { return e.row; }),
+      idWhitespace.slice(0, 3).map(function (e) { return e.values.id || ""; }));
+  }
+  if (currencies.size > 1) {
+    var detail = Array.from(currencies.keys()).sort(cmpPyStr)
+      .map(function (code) { return code + " " + currencies.get(code); }).join(", ");
+    add("price_currency_mix", null, "", "multiple currencies in price: " + detail,
+      "One feed targets one country and currency; split feeds per currency.");
+  }
+
+  // Cross-row checks.
+  var byId = new Map(), byGtin = new Map(), byGroup = new Map();
+  function pushMap(map, key, entry) {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(entry);
+  }
+  rows.forEach(function (entry) {
+    var pid = entry.values.id || "";
+    if (pid) pushMap(byId, pid.toLowerCase(), entry);
+    var gtin = (entry.values.gtin || "").replace(new RegExp("[" + PY_WS_CLASS + "\\-]", "g"), "");
+    if (gtin && pyIsDigitStr(gtin)) pushMap(byGtin, gtin, entry);
+    var group = entry.values.item_group_id || "";
+    if (group) pushMap(byGroup, group, entry);
+  });
+  byId.forEach(function (entries) {
+    if (entries.length > 1) {
+      var rowNumbers = entries.map(function (e) { return e.row; });
+      add("duplicate_id", rowNumbers[0], entries[0].values.id || "",
+        "id " + pyRepr(entries[0].values.id || "") + " appears on rows " +
+        rowNumbers.join(", ") + " (case and surrounding whitespace ignored)",
+        "Give every offer a unique id.", entries.length, rowNumbers,
+        entries.slice(0, 3).map(function (e) { return e.values.id || ""; }));
+    }
+  });
+  byGtin.forEach(function (entries, gtin) {
+    var ids = new Set(entries.map(function (e) { return (e.values.id || "").toLowerCase(); }));
+    if (entries.length > 1 && ids.size > 1) {
+      var rowNumbers = entries.map(function (e) { return e.row; });
+      add("duplicate_gtin", rowNumbers[0], entries[0].values.id || "",
+        "gtin " + gtin + " sits on rows " + rowNumbers.join(", ") + " with different ids",
+        "Each variant needs its own barcode; variants sharing one gtin get disapproved.",
+        entries.length, rowNumbers,
+        entries.slice(0, 3).map(function (e) { return e.values.id || ""; }));
+    }
+  });
+  byGroup.forEach(function (entries, group) {
+    if (entries.length === 1) {
+      var entry = entries[0];
+      add("variant_without_group", entry.row, entry.values.id || "",
+        "item_group_id " + pyRepr(group) + " appears on exactly one row",
+        "item_group_id links variants of one product; a lone group id should be removed or its sibling variants added.");
+      return;
+    }
+    var combos = new Map();
+    entries.forEach(function (e) {
+      var combo = [(e.values.color || "").toLowerCase(), (e.values.size || "").toLowerCase()];
+      pushMap(combos, combo[0] + "\u0000" + combo[1], e);
+      combos.get(combo[0] + "\u0000" + combo[1]).combo = combo;
+    });
+    combos.forEach(function (comboEntries) {
+      if (comboEntries.length > 1) {
+        var rowNumbers = comboEntries.map(function (e) { return e.row; });
+        var combo = comboEntries.combo;
+        add("duplicate_variant", rowNumbers[0], comboEntries[0].values.id || "",
+          "item_group_id " + pyRepr(group) + " has " + comboEntries.length +
+          " rows with color " + pyRepr(combo[0]) + " and size " + pyRepr(combo[1]) +
+          " (rows " + rowNumbers.join(", ") + ")",
+          "Variants in one group must differ by color or size; merge or differentiate the duplicates.",
+          comboEntries.length, rowNumbers,
+          comboEntries.slice(0, 3).map(function (e) { return e.values.id || ""; }));
+      }
+    });
+  });
+
+  if (unknown.length) {
+    add("unknown_columns", null, "",
+      "unknown column(s): " + Array.from(new Set(unknown)).sort(cmpPyStr).join(", "),
+      "Rename to a Google attribute name or drop the column; unknown columns are ignored by Google.");
+  }
+  if (blankRows) {
+    add("blank_rows", null, "", blankRows + " blank row(s) skipped",
+      "Remove blank rows from the feed file.", blankRows);
+  }
+  if (duplicateColumns.length) {
+    add("duplicate_columns", null, "",
+      "duplicate column(s), first one wins: " + duplicateColumns.slice().sort(cmpPyStr).join(", "),
+      "Keep one column per attribute name.");
+  }
+
+  // Report.
+  var total = rows.length;
+  var sortedFindings = findings.slice().sort(function (a, b) {
+    return (SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]) ||
+      cmpPyStr(a.code, b.code) || ((a.row || 0) - (b.row || 0));
+  });
+  var totals = { error: 0, warning: 0, info: 0 };
+  sortedFindings.forEach(function (f) { totals[f.severity] += f.affected_rows; });
+  var errors = totals.error, warnings = totals.warning;
+  var health = Math.max(0.0, 100.0 - 25.0 * errors / total - 5.0 * warnings / total);
+  var verdict = errors ? "FAIL" : (warnings ? "WARN" : "PASS");
+  var byCode = new Map();
+  sortedFindings.forEach(function (f) {
+    if (!byCode.has(f.code)) {
+      byCode.set(f.code, {
+        code: f.code, severity: f.severity, count: 0, examples: [],
+        description: CHECK_INFO[f.code][1]
+      });
+    }
+    var slot = byCode.get(f.code);
+    slot.count += f.affected_rows;
+    f.examples.forEach(function (example) {
+      if (example && slot.examples.indexOf(example) < 0) slot.examples.push(example);
+    });
+  });
+  byCode.forEach(function (slot) {
+    slot.percent_of_rows = pyRound(100.0 * slot.count / total, 2);
+    slot.examples = slot.examples.slice(0, 3);
+  });
+  var codeRows = Array.from(byCode.values()).sort(function (a, b) {
+    return (SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]) ||
+      (b.count - a.count) || cmpPyStr(a.code, b.code);
+  });
+  var coverageAttributes = RECOGNISED_COLUMNS.filter(function (n) { return columnIndex.has(n); });
+  ["brand", "gtin", "google_product_category", "shipping", "additional_image_link"].forEach(function (n) {
+    if (coverageAttributes.indexOf(n) < 0) coverageAttributes.push(n);
+  });
+  var coverage = coverageAttributes.map(function (name) {
+    var present = rows.filter(function (e) { return !!e.values[name]; }).length;
+    return { attribute: name, present: present, percent: pyRound(100.0 * present / total, 2) };
+  });
+  var availabilitySplit = new Map();
+  rows.forEach(function (entry) {
+    var value = (entry.values.availability || "").toLowerCase();
+    value = SPACED_AVAILABILITY[value] || value;
+    var key = value || "(blank)";
+    availabilitySplit.set(key, (availabilitySplit.get(key) || 0) + 1);
+  });
+  var availabilityObj = {};
+  Array.from(availabilitySplit.keys()).sort(cmpPyStr).forEach(function (k) {
+    availabilityObj[k] = availabilitySplit.get(k);
+  });
+  var prices = new Map();
+  rows.forEach(function (entry) {
+    if (entry.priceAmount) pushMap(prices, entry.priceCurrency, entry.priceAmount);
+  });
+  var priceRanges = Array.from(prices.keys()).sort(cmpPyStr).map(function (currency) {
+    var amounts = prices.get(currency).slice().sort(function (a, b) {
+      return a.cents < b.cents ? -1 : (a.cents > b.cents ? 1 : 0);
+    });
+    var mid = Math.floor(amounts.length / 2);
+    var medianText;
+    if (amounts.length % 2 === 1) medianText = amounts[mid].text;
+    else {
+      var sumCents = amounts[mid - 1].cents + amounts[mid].cents;
+      var whole = sumCents / 200n, rem = sumCents % 200n;
+      var frac = (rem * 5n).toString();
+      while (frac.length < 3) frac = "0" + frac;
+      medianText = whole.toString() + "." + frac;
+    }
+    return {
+      currency: currency, count: amounts.length,
+      min: Number(amounts[0].text), median: Number(medianText),
+      max: Number(amounts[amounts.length - 1].text)
+    };
+  });
+  var topFixes = codeRows.filter(function (s) {
+    return s.severity === "error" || s.severity === "warning";
+  }).slice(0, 5).sort(function (a, b) {
+    return (b.count - a.count) || cmpPyStr(a.code, b.code);
+  });
+  var distinctIds = new Set(rows.filter(function (e) { return !!e.values.id; })
+    .map(function (e) { return e.values.id.toLowerCase(); }));
+  return {
+    summary: {
+      file: fileName, rows: total, distinct_ids: distinctIds.size,
+      delimiter: delimiterName,
+      columns: headers.filter(function (n) { return !!n; }),
+      unknown_columns: Array.from(new Set(unknown)).sort(cmpPyStr),
+      blank_rows: blankRows, today: dateIso(today),
+      errors: errors, warnings: warnings, info: totals.info,
+      health_score: pyRound(health, 1),
+      health_formula: "100 - 25 x errors/rows - 5 x warnings/rows, floored at 0 (errors and warnings count affected rows)",
+      verdict: verdict
+    },
+    findings_by_code: codeRows, coverage: coverage,
+    availability_split: availabilityObj, price_ranges: priceRanges,
+    top_fixes: topFixes, findings: sortedFindings
+  };
+}
+function slotJson(slot) {
+  return {
+    code: slot.code, severity: slot.severity, count: slot.count,
+    examples: slot.examples, description: slot.description,
+    percent_of_rows: pyFloatRaw(slot.percent_of_rows)
+  };
+}
+function reportJson(report) {
+  var s = report.summary;
+  return {
+    summary: {
+      file: s.file, rows: s.rows, distinct_ids: s.distinct_ids,
+      delimiter: s.delimiter, columns: s.columns,
+      unknown_columns: s.unknown_columns, blank_rows: s.blank_rows,
+      today: s.today, errors: s.errors, warnings: s.warnings, info: s.info,
+      health_score: pyFloatRaw(s.health_score),
+      health_formula: s.health_formula, verdict: s.verdict
+    },
+    findings_by_code: report.findings_by_code.map(slotJson),
+    coverage: report.coverage.map(function (c) {
+      return { attribute: c.attribute, present: c.present, percent: pyFloatRaw(c.percent) };
+    }),
+    availability_split: report.availability_split,
+    price_ranges: report.price_ranges.map(function (p) {
+      return {
+        currency: p.currency, count: p.count, min: pyFloatRaw(p.min),
+        median: pyFloatRaw(p.median), max: pyFloatRaw(p.max)
+      };
+    }),
+    top_fixes: report.top_fixes.map(slotJson),
+    findings: report.findings
+  };
+}
+function renderText(report, maxExamples) {
+  var summary = report.summary, lines = [];
+  lines.push("merchant-feed-doctor " + VERSION);
+  lines.push("file: " + summary.file);
+  lines.push("rows: " + summary.rows);
+  lines.push("distinct ids: " + summary.distinct_ids);
+  lines.push("delimiter: " + summary.delimiter);
+  lines.push("columns found: " + summary.columns.join(", "));
+  lines.push("today: " + summary.today);
+  lines.push("");
+  lines.push("Headline:");
+  lines.push("errors         " + summary.errors);
+  lines.push("warnings       " + summary.warnings);
+  lines.push("info           " + summary.info);
+  lines.push("health score   " + roundFixedStr(summary.health_score, 1) + " / 100");
+  lines.push("health formula " + summary.health_formula);
+  lines.push("verdict        " + summary.verdict);
+  lines.push("");
+  lines.push("Findings by check code (count = affected rows):");
+  if (report.findings_by_code.length) {
+    lines.push(padRightCp("code", 36) + " " + padRightCp("severity", 8) + " " +
+      padLeftCp("count", 6) + " " + padLeftCp("% rows", 8) + "  example ids");
+    report.findings_by_code.forEach(function (slot) {
+      lines.push(padRightCp(slot.code, 36) + " " + padRightCp(slot.severity, 8) + " " +
+        padLeftCp(String(slot.count), 6) + " " +
+        padLeftCp(roundFixedStr(slot.percent_of_rows, 2) + "%", 8) + "  " +
+        slot.examples.join(", "));
+    });
+  } else lines.push("(none)");
+  lines.push("");
+  lines.push("Top fixes:");
+  if (report.top_fixes.length) {
+    report.top_fixes.forEach(function (slot, index) {
+      lines.push((index + 1) + ". " + slot.code + ": " + slot.description +
+        " (" + slot.count + " row(s), " + roundFixedStr(slot.percent_of_rows, 2) + "%)");
+    });
+  } else lines.push("(nothing to fix)");
+  lines.push("");
+  lines.push("Coverage:");
+  lines.push(padRightCp("attribute", 28) + " " + padLeftCp("present", 8) + " " + padLeftCp("percent", 8));
+  report.coverage.forEach(function (slot) {
+    lines.push(padRightCp(slot.attribute, 28) + " " + padLeftCp(String(slot.present), 8) +
+      " " + padLeftCp(roundFixedStr(slot.percent, 2) + "%", 8));
+  });
+  lines.push("");
+  lines.push("Availability split:");
+  Object.keys(report.availability_split).forEach(function (value) {
+    lines.push(padRightCp(value, 16) + " " + report.availability_split[value]);
+  });
+  lines.push("");
+  lines.push("Price ranges (valid prices only):");
+  if (report.price_ranges.length) {
+    lines.push(padRightCp("currency", 9) + " " + padLeftCp("count", 6) + " " +
+      padLeftCp("min", 10) + " " + padLeftCp("median", 10) + " " + padLeftCp("max", 10));
+    report.price_ranges.forEach(function (slot) {
+      lines.push(padRightCp(slot.currency, 9) + " " + padLeftCp(String(slot.count), 6) +
+        " " + padLeftCp(roundFixedStr(slot.min, 2), 10) +
+        " " + padLeftCp(roundFixedStr(slot.median, 2), 10) +
+        " " + padLeftCp(roundFixedStr(slot.max, 2), 10));
+    });
+  } else lines.push("(no valid prices)");
+  lines.push("");
+  lines.push("Example findings (up to " + maxExamples + " per check code):");
+  var shown = {}, anyShown = false;
+  report.findings.forEach(function (finding) {
+    if ((shown[finding.code] || 0) >= maxExamples) return;
+    shown[finding.code] = (shown[finding.code] || 0) + 1;
+    anyShown = true;
+    var where = finding.row ? "row " + finding.row : "file";
+    var ident = finding.id ? " id=" + finding.id : "";
+    lines.push("[" + finding.severity + "] " + where + ident + " " + finding.code +
+      ": " + finding.message + " Fix: " + finding.fix);
+  });
+  if (!anyShown) lines.push("(none)");
+  return lines.join("\n") + "\n";
+}
+function csvField(value) {
+  var s = String(value);
+  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+function renderCsv(report) {
+  var lines = [["row", "rows", "id", "severity", "code", "message", "fix", "affected_rows"].join(",")];
+  report.findings.forEach(function (f) {
+    lines.push([
+      f.row === null ? "" : f.row, f.rows.join(" "), f.id, f.severity,
+      f.code, f.message, f.fix, f.affected_rows
+    ].map(csvField).join(","));
+  });
+  return lines.join("\n") + "\n";
+}
+window.runTool = function (inputText, options) {
+  options = options || {};
+  try {
+    var todayDate;
+    if (options.today === undefined || options.today === null || String(options.today) === "") {
+      var now = new Date();
+      todayDate = { y: now.getFullYear(), mo: now.getMonth() + 1, d: now.getDate() };
+    } else {
+      var part = parseIsoDatePart(String(options.today));
+      if (!part || part.rest !== "") {
+        return "ERROR: --today must be YYYY-MM-DD, got " + pyRepr(String(options.today)) + "\n";
+      }
+      todayDate = part.date;
+    }
+    var maxExamples = 3;
+    if (options.maxExamples !== undefined && options.maxExamples !== null && String(options.maxExamples) !== "") {
+      var t = pyStrip(String(options.maxExamples));
+      if (!/^[+-]?\d+$/.test(t)) {
+        return "ERROR: argument --max-examples: invalid int value: " + pyRepr(String(options.maxExamples)) + "\n";
+      }
+      maxExamples = parseInt(t, 10);
+      if (maxExamples < 0) return "ERROR: --max-examples must be 0 or more\n";
+    }
+    var report = auditFeed(inputText === undefined || inputText === null ? "" : String(inputText), {
+      fileName: options.fileName || "input.tsv",
+      delimiter: options.delimiter || "auto",
+      todayDate: todayDate,
+      apparelCheck: options.apparelCheck,
+      shippingCheck: options.shippingCheck,
+      verbose: options.verbose
+    });
+    var format = options.format || (options.json ? "json" : "text");
+    if (format === "json") return pyJson(reportJson(report), 0) + "\n";
+    if (format === "csv") return renderCsv(report);
+    return renderText(report, maxExamples);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+
+</script>
+<script>
+var SAMPLE = "id\ttitle\tdescription\tlink\timage_link\tavailability\tprice\tbrand\tgtin\tmpn\tidentifier_exists\tcondition\tsale_price\tsale_price_effective_date\tgoogle_product_category\tproduct_type\titem_group_id\tcolor\tsize\tgender\tage_group\tadditional_image_link\tshipping\tcustom_label_0\tcustom_label_1\tavailability_date\texpiration_date\nSKU-001\tStoneware Mug Number 1 in Matte Blue\tA sturdy stoneware mug number 1 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-1\thttps://shop.example.com/images/mug-1.jpg\tin_stock\t11.00 USD\tKiln House\t5901234000017\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-1-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-002\t\tA sturdy stoneware mug number 2 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-2\thttps://shop.example.com/images/mug-2.jpg\tin_stock\t12.00 USD\tKiln House\t5901234000024\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-2-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-001\tStoneware Mug Number 1 in Matte Blue\tA sturdy stoneware mug number 1 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-1\thttps://shop.example.com/images/mug-1.jpg\tin_stock\t11.00 USD\tKiln House\t5901234000017\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-1-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\tStoneware Mug Number 3 in Matte Blue\tA sturdy stoneware mug number 3 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-3\thttps://shop.example.com/images/mug-3.jpg\tin_stock\t13.00 USD\tKiln House\t5901234000031\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-3-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-004\tTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\tA sturdy stoneware mug number 4 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-4\thttps://shop.example.com/images/mug-4.jpg\tin_stock\t14.00 USD\tKiln House\t5901234000048\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-4-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-005\tStoneware Mug Number 5 in Matte Blue\tDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD\thttps://shop.example.com/products/mug-5\thttps://shop.example.com/images/mug-5.jpg\tin_stock\t15.00 USD\tKiln House\t5901234000055\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-5-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-006\tStoneware Mug Number 6 in Matte Blue\tA sturdy stoneware mug number 6 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-6\thttps://shop.example.com/images/mug-6.jpg\tin stock\t16.00 USD\tKiln House\t5901234000062\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-6-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-007\tStoneware Mug Number 7 in Matte Blue\tA sturdy stoneware mug number 7 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-7\thttps://shop.example.com/images/mug-7.jpg\tin_stock\t$15.00\tKiln House\t5901234000079\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-7-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-008\tStoneware Mug Number 8 in Matte Blue\tA sturdy stoneware mug number 8 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-8\thttps://shop.example.com/images/mug-8.jpg\tin_stock\t20.00 USD\tKiln House\t5901234000086\t\tyes\tnew\t20.00 USD\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-8-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-009\tStoneware Mug Number 9 in Matte Blue\tA sturdy stoneware mug number 9 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\tshop.example.com/products/mug-9\thttps://shop.example.com/images/mug-9.jpg\tin_stock\t19.00 USD\tKiln House\t5901234000093\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-9-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-010\tStoneware Mug Number 10 in Matte Blue\tA sturdy stoneware mug number 10 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-10\thttps://shop.example.com/images/mug-10.jpg\tin_stock\t20.00 USD\tKiln House\t12345\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-10-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-011\tStoneware Mug Number 11 in Matte Blue\tA sturdy stoneware mug number 11 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-11\thttps://shop.example.com/images/mug-11.jpg\tin_stock\t21.00 USD\tKiln House\t5901234123450\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-11-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-012\tStoneware Mug Number 12 in Matte Blue\tA sturdy stoneware mug number 12 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-12\thttps://shop.example.com/images/mug-12.jpg\tin_stock\t22.00 USD\tKiln House\t8.83187E+11\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-12-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-013\tStoneware Mug Number 13 in Matte Blue\tA sturdy stoneware mug number 13 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-13\thttps://shop.example.com/images/mug-13.jpg\tin_stock\t23.00 USD\tKiln House\t4006381333931\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-13-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-014\tStoneware Mug Number 14 in Matte Blue\tA sturdy stoneware mug number 14 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-14\thttps://shop.example.com/images/mug-14.jpg\tin_stock\t24.00 USD\tKiln House\t4006381333931\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-14-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-015\tStoneware Mug Number 15 in Matte Blue\tA sturdy stoneware mug number 15 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-15\thttps://shop.example.com/images/mug-15.jpg\tin_stock\t25.00 USD\t\t5901234000154\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-15-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-016\tStoneware Mug Number 16 in Matte Blue\tA sturdy stoneware mug number 16 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-16\thttps://shop.example.com/images/mug-16.jpg\tin_stock\t26.00 USD\tKiln House\t\t\t\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-16-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-017\tStoneware Mug Number 17 in Matte Blue\tA sturdy stoneware mug number 17 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-17\thttps://shop.example.com/images/mug-17.jpg\tin_stock\t27.00 USD\tKiln House\t5901234000178\t\tyes\tlike_new\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-17-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-018\tStoneware Mug Number 18 in Matte Blue\tA sturdy stoneware mug number 18 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-18\thttps://shop.example.com/images/mug-18.jpg\tin_stock\t28.00 USD\tKiln House\t5901234000185\t\tmaybe\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-18-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-019\tStoneware Mug Number 19 in Matte Blue\tA sturdy stoneware mug number 19 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-19\thttps://shop.example.com/images/mug-19.jpg\tpreorder\t29.00 USD\tKiln House\t5901234000192\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-19-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-020\tStoneware Mug Number 20 in Matte Blue\tA sturdy stoneware mug number 20 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-20\thttps://shop.example.com/images/mug-20.jpg\tin_stock\t30.00 USD\tKiln House\t5901234000208\t\tyes\tnew\t9.00 USD\t2020-01-01/2020-01-31\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-20-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-021\tStoneware Mug Number 21 in Matte Blue\tA sturdy stoneware mug number 21 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-21\thttps://shop.example.com/images/mug-21.jpg\tin_stock\t31.00 USD\tKiln House\t5901234000215\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\tGROUP-LONELY\tBlue\tM\t\t\thttps://shop.example.com/images/mug-21-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-022\tStoneware Mug Number 22 in Matte Blue\tA sturdy stoneware mug number 22 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-22\thttps://shop.example.com/images/mug-22.jpg\tin_stock\t32.00 USD\tKiln House\t5901234000222\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\tGROUP-MUG\tBlue\tM\t\t\thttps://shop.example.com/images/mug-22-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-023\tStoneware Mug Number 23 in Matte Blue\tA sturdy stoneware mug number 23 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-23\thttps://shop.example.com/images/mug-23.jpg\tin_stock\t33.00 USD\tKiln House\t5901234000239\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\tGROUP-MUG\tblue\tm\t\t\thttps://shop.example.com/images/mug-23-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-024\tStoneware Mug Number 24 in Matte Blue\tA sturdy stoneware mug number 24 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-24\thttps://shop.example.com/images/mug-24.jpg\tin_stock\t34.00 USD\tKiln House\t59012341234AB\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-24-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-025\tStoneware Mug Number 25 in Matte Blue\tA sturdy stoneware mug number 25 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-25\thttps://shop.example.com/images/mug-25.jpg\tin_stock\t15,00 EUR\tKiln House\t5901234000253\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-25-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\nSKU-026\tStoneware Mug Number 26 in Matte Blue\tA sturdy stoneware mug number 26 with a matte glaze, a wide handle and a 350 ml capacity for daily coffee or tea at home.\thttps://shop.example.com/products/mug-26\thttps://shop.example.com/images/mug-26.jpg\tIn_Stock\t36.00 USD\tKiln House\t5901234000260\t\tyes\tnew\t\t\tHome & Garden > Kitchen & Dining > Drinkware > Mugs\tHome > Kitchen > Mugs\t\t\t\t\t\thttps://shop.example.com/images/mug-26-side.jpg\tUS::Standard:4.99 USD\tmugs\t\t\t\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var delimiterEl = document.getElementById("opt-delimiter");
+var todayEl = document.getElementById("opt-today");
+var maxEl = document.getElementById("opt-max");
+var apparelEl = document.getElementById("opt-apparel");
+var shippingEl = document.getElementById("opt-shipping");
+var verboseEl = document.getElementById("opt-verbose");
+var currentFileName = "samples/sample.tsv";
+var lastReport = "";
+document.getElementById("file").addEventListener("change", function (ev) {
+  var f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  currentFileName = f.name;
+  var reader = new FileReader();
+  reader.onload = function () { inputEl.value = String(reader.result || ""); };
+  reader.readAsText(f);
+});
+function runNow() {
+  var options = {
+    fileName: currentFileName,
+    format: formatEl.value,
+    delimiter: delimiterEl.value,
+    today: todayEl.value,
+    maxExamples: maxEl.value,
+    apparelCheck: apparelEl.checked,
+    shippingCheck: shippingEl.checked,
+    verbose: verboseEl.checked
+  };
+  try {
+    lastReport = window.runTool(inputEl.value, options);
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  currentFileName = "samples/sample.tsv";
+  formatEl.value = "text";
+  delimiterEl.value = "auto";
+  todayEl.value = "2026-12-11";
+  maxEl.value = "3";
+  apparelEl.checked = true;
+  shippingEl.checked = true;
+  verboseEl.checked = false;
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = formatEl.value === "json" ? "merchant-feed-report.json" :
+    (formatEl.value === "csv" ? "merchant-feed-report.csv" : "merchant-feed-report.txt");
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+loadSample();
+runNow();
+</script>
+</body>
+</html>
