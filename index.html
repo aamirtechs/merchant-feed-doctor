@@ -487,6 +487,9 @@ function urlParts(value) {
 function isCleanUrl(value) {
   if (PY_SPACE_RE.test(value)) return false;
   var p = urlParts(value);
+  if (p.netloc.includes("[") || p.netloc.includes("]")) {
+    try { new URL(value); } catch (e) { return false; }
+  }
   return (p.scheme === "http" || p.scheme === "https") && p.netloc !== "";
 }
 function FeedError(message) { var e = new Error(message); e.isFeedError = true; return e; }

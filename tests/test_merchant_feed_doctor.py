@@ -88,6 +88,14 @@ class FeedTestCase(unittest.TestCase):
         self.assertNotIn(code, self.codes(report))
 
 
+class TestBracketedHosts(unittest.TestCase):
+    def test_invalid_host_does_not_abort_feed(self):
+        for host in ("[::1", "::1]", "[oops]"):
+            with self.subTest(host=host):
+                self.assertFalse(mfd.is_clean_url("https://" + host + "/a.jpg"))
+        self.assertTrue(mfd.is_clean_url("https://[::1]/a.jpg"))
+
+
 class TestCleanBaseline(FeedTestCase):
     def test_clean_row_has_no_findings(self):
         report = self.audit_rows([clean_row()])

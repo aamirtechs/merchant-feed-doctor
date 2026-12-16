@@ -733,7 +733,10 @@ class Auditor:
 def is_clean_url(value):
     if any(char.isspace() for char in value):
         return False
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return False
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
