@@ -40,6 +40,15 @@ OPTIONAL_COLUMNS = [
 ]
 
 RECOGNISED_COLUMNS = REQUIRED_COLUMNS + OPTIONAL_COLUMNS
+HEADER_ALIASES = {
+    "ean": "gtin",
+    "upc": "gtin",
+    "barcode": "gtin",
+    "product_id": "id",
+    "retailer_id": "id",
+    "url": "link",
+    "image_url": "image_link",
+}
 
 AVAILABILITY_VALUES = {"in_stock", "out_of_stock", "preorder", "backorder"}
 SPACED_AVAILABILITY = {
@@ -210,13 +219,19 @@ class Auditor:
         if not raw_rows:
             raise FeedError("file is empty: no header row")
         header_raw = raw_rows[0]
-        headers = [normalize_header(name) for name in header_raw]
-        duplicate_columns = [name for name, count in
-                             Counter(headers).items() if count > 1 and name]
+        normalized = [normalize_header(name) for name in header_raw]
+        headers = [HEADER_ALIASES.get(name, name) for name in normalized]
         column_index = {}
         for index, name in enumerate(headers):
-            if name and name not in column_index:
+            if not name:
+                continue
+            previous = column_index.get(name)
+            if previous is None or (normalized[previous] != name
+                                    and normalized[index] == name):
                 column_index[name] = index
+        duplicate_columns = {original for index, (original, name) in
+                             enumerate(zip(normalized, headers))
+                             if name and column_index[name] != index}
         missing = [name for name in REQUIRED_COLUMNS
                    if name not in column_index]
         if missing:
@@ -252,8 +267,11 @@ class Auditor:
                      message="%d blank row(s) skipped" % blank_rows,
                      fix="Remove blank rows from the feed file.")
         if duplicate_columns:
+            precedence = ("canonical column wins, otherwise first one wins: "
+                          if duplicate_columns.intersection(HEADER_ALIASES)
+                          else "first one wins: ")
             self.add("duplicate_columns",
-                     message="duplicate column(s), first one wins: "
+                     message="duplicate column(s), " + precedence
                              + ", ".join(sorted(duplicate_columns)),
                      fix="Keep one column per attribute name.")
 
