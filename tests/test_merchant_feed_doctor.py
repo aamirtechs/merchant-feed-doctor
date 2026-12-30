@@ -589,6 +589,46 @@ class TestInputFormats(FeedTestCase):
         self.assertEqual(report["summary"]["rows"], 1)
         self.assertEqual(report["summary"]["errors"], 0)
 
+    def test_meta_header_aliases_accept_csv(self):
+        for id_alias in ("product_id", "retailer_id"):
+            for gtin_alias in ("ean", "upc", "barcode"):
+                with self.subTest(id=id_alias, gtin=gtin_alias):
+                    aliases = {"id": id_alias, "link": "url",
+                               "image_link": "image_url", "gtin": gtin_alias}
+                    row = clean_row()
+                    report = self.audit_rows(
+                        [{aliases.get(key, key): value for key, value in row.items()}],
+                        columns=[aliases.get(key, key) for key in COLUMNS],
+                        delimiter=",")
+                    self.assertEqual(report["summary"]["errors"], 0)
+                    self.assertEqual(report["summary"]["columns"], COLUMNS)
+                    self.assert_no_code(report, "unknown_columns")
+
+    def test_canonical_header_wins_in_both_positions(self):
+        idx = COLUMNS.index("gtin")
+        for offset in (idx, idx + 1):
+            with self.subTest(offset=offset):
+                columns = list(COLUMNS)
+                columns.insert(offset, "barcode")
+                report = self.audit_rows([clean_row(barcode="not a GTIN")],
+                                         columns=columns, delimiter=",")
+                self.assertEqual(report["summary"]["errors"], 0)
+                self.assert_no_code(report, "unknown_columns")
+                finding, = report["findings"]
+                self.assertEqual(finding["code"], "duplicate_columns")
+                self.assertEqual(finding["severity"], "info")
+                self.assertIn("barcode", finding["message"])
+
+    def test_first_alias_wins_without_canonical_header(self):
+        columns = ["ean" if name == "gtin" else name for name in COLUMNS]
+        columns.insert(columns.index("ean") + 1, "barcode")
+        row = clean_row(barcode="not a GTIN")
+        row["ean"] = row.pop("gtin")
+        report = self.audit_rows([row], columns=columns)
+        self.assertEqual(report["summary"]["errors"], 0)
+        self.assert_code(report, "duplicate_columns")
+        self.assert_no_code(report, "unknown_columns")
+
     def test_blank_trailing_lines_counted_as_info(self):
         report = self.audit_text(
             self.HEADER + "\n" + self.ROW + "\n\n\n")

@@ -69,6 +69,20 @@ adult, multipack, is_bundle, unit_pricing_measure,
 unit_pricing_base_measure. Unknown columns are listed
 once as info, never an error.
 
+Meta-style headers may also use these aliases:
+
+| Canonical column | Accepted aliases |
+|---|---|
+| id | product_id, retailer_id |
+| link | url |
+| image_link | image_url |
+| gtin | ean, upc, barcode |
+
+If several columns refer to the same attribute, the
+canonical header wins regardless of position. If all
+matching headers have the same priority, the first
+column wins. Skipped duplicates are reported as info.
+
 ## Checks
 
 Every finding carries the row number, the product id,
@@ -120,7 +134,7 @@ fix hint.
 | blank_rows | info | blank rows skipped, with a count |
 | id_trailing_whitespace | info | ids carrying leading or trailing whitespace |
 | availability_case | info | availability accepted case-insensitively, for example In_Stock |
-| duplicate_columns | info | a column name appears more than once, the first one wins |
+| duplicate_columns | info | multiple columns map to one attribute; the canonical header wins, otherwise the first wins |
 
 Info output also includes coverage percentages (gtin,
 brand, category and every other recognised attribute
@@ -352,8 +366,6 @@ python3 merchant_feed_doctor.py samples/clean.tsv --today 2026-12-11
   a duplicate variant.
 * The promotional title check matches whole phrases, so
   wholesale does not trip the sale rule.
-* A duplicate column name keeps the first column and
-  reports the rest as info instead of failing the run.
 * --check and --strict are aliases for --fail-on error
   and --fail-on warning. Errors fail the run by
   default; pass --fail-on never for a report-only run.
